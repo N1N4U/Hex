@@ -22,6 +22,56 @@ C_GREEN='\033[38;5;48m'
 C_AMBER='\033[38;5;220m'
 C_RED='\033[38;5;203m'
 
+# Init-system abstraction (systemd vs OpenRC/Alpine)
+svc_is_active() {
+  if command -v systemctl &>/dev/null; then
+    systemctl is-active --quiet "$1" 2>/dev/null
+  elif command -v rc-service &>/dev/null; then
+    rc-service "$1" status >/dev/null 2>&1
+  else
+    return 1
+  fi
+}
+
+svc_pid() {
+  if command -v systemctl &>/dev/null; then
+    systemctl show -p MainPID --value "$1" 2>/dev/null || echo "-"
+  elif [ -f "/run/$1.pid" ]; then
+    cat "/run/$1.pid" 2>/dev/null || echo "-"
+  else
+    pgrep -f "$1" 2>/dev/null | head -n1 || echo "-"
+  fi
+}
+
+svc_ctl() {
+  local action="$1"
+  local unit="$2"
+  if command -v systemctl &>/dev/null; then
+    if [ "$action" = "daemon-reload" ]; then
+      svc_ctl daemon-reload
+    else
+      systemctl "$action" "$unit"
+    fi
+  elif command -v rc-service &>/dev/null; then
+    case "$action" in
+      start|stop|restart) rc-service "$unit" "$action" ;;
+      enable) rc-update add "$unit" default ;;
+      disable) rc-update del "$unit" default ;;
+      daemon-reload) true ;;
+    esac
+  fi
+}
+
+svc_logs() {
+  local unit="$1"
+  if command -v journalctl &>/dev/null; then
+    journalctl -u "$unit" -f
+  else
+    local logname="${unit#hex-}"
+    tail -f "/var/log/hex/${logname}.log" "/var/log/hex/${logname}-error.log" 2>/dev/null
+  fi
+}
+
 print_banner() {
   echo -e "${C_CYAN}"
   cat << "EOF"
@@ -160,9 +210,9 @@ show_status() {
   CORE_ACTIVE="false"
   CORE_PID="-"
   CORE_MEM="-"
-  if systemctl is-active --quiet hex-core 2>/dev/null; then
+  if svc_is_active hex-core; then
     CORE_ACTIVE="true"
-    CORE_PID=$(systemctl show -p MainPID --value hex-core 2>/dev/null || echo "-")
+    CORE_PID=$(svc_pid hex-core)
     CORE_MEM=$(ps -o rss= -p "$CORE_PID" 2>/dev/null | awk '{printf "%.1f MB", $1/1024}' || echo "-")
   fi
 
@@ -173,9 +223,9 @@ show_status() {
   PANEL_INSTALLED="false"
   if [ -f "/opt/hex/panel/hex-panel" ]; then
     PANEL_INSTALLED="true"
-    if systemctl is-active --quiet hex-panel 2>/dev/null; then
+    if svc_is_active hex-panel; then
       PANEL_ACTIVE="true"
-      PANEL_PID=$(systemctl show -p MainPID --value hex-panel 2>/dev/null || echo "-")
+      PANEL_PID=$(svc_pid hex-panel)
       PANEL_MEM=$(ps -o rss= -p "$PANEL_PID" 2>/dev/null | awk '{printf "%.1f MB", $1/1024}' || echo "-")
     fi
   fi
@@ -183,7 +233,7 @@ show_status() {
   # Docker status
   DOCKER_ACTIVE="false"
   DOCKER_COUNT="0"
-  if command -v docker &>/dev/null && systemctl is-active --quiet docker 2>/dev/null; then
+  if command -v docker &>/dev/null && svc_is_active docker; then
     DOCKER_ACTIVE="true"
     DOCKER_COUNT=$(docker ps -q 2>/dev/null | wc -l || echo "0")
   fi
@@ -263,7 +313,7 @@ manage_master() {
   fi
 
   # Restart Panel so new master password takes immediate effect
-  systemctl restart hex-panel 2>/dev/null || true
+  svc_ctl restart hex-panel 2>/dev/null || true
 
   # Fetch IP & Port for login convenience
   PANEL_PORT="3000"
@@ -332,12 +382,12 @@ perform_update() {
 
   # Check service state before update
   WAS_CORE_ACTIVE="false"
-  if systemctl is-active --quiet hex-core 2>/dev/null; then
+  if svc_is_active hex-core; then
     WAS_CORE_ACTIVE="true"
   fi
 
   WAS_PANEL_ACTIVE="false"
-  if systemctl is-active --quiet hex-panel 2>/dev/null; then
+  if svc_is_active hex-panel; then
     WAS_PANEL_ACTIVE="true"
   fi
 
@@ -350,7 +400,7 @@ perform_update() {
     chmod +x /tmp/hex-core-update
     # Verify ELF binary
     if file /tmp/hex-core-update 2>/dev/null | grep -q "ELF" || [ -s /tmp/hex-core-update ]; then
-      systemctl stop hex-core 2>/dev/null || true
+      svc_ctl stop hex-core 2>/dev/null || true
       if [ -f "/var/lib/hex/core/hex-core" ]; then
         cp /var/lib/hex/core/hex-core /var/lib/hex/core/hex-core.bak
       fi
@@ -358,9 +408,9 @@ perform_update() {
       mv /tmp/hex-core-update /var/lib/hex/core/hex-core
 
       if [ "$WAS_CORE_ACTIVE" == "true" ]; then
-        systemctl start hex-core 2>/dev/null || true
+        svc_ctl start hex-core 2>/dev/null || true
         sleep 1
-        if systemctl is-active --quiet hex-core; then
+        if svc_is_active hex-core; then
           echo -e "        ${C_GREEN}✓${C_RESET} Hex Core daemon updated & running healthy."
         else
           echo -e "        ${C_AMBER}[!]${C_RESET} Warning: Core service started but pending healthcheck."
@@ -383,16 +433,16 @@ perform_update() {
     rm -f /tmp/hex-panel-update
     if download_asset "$PANEL_URL" "/tmp/hex-panel-update" "Hex Panel"; then
       chmod +x /tmp/hex-panel-update
-      systemctl stop hex-panel 2>/dev/null || true
+      svc_ctl stop hex-panel 2>/dev/null || true
       if [ -f "/opt/hex/panel/hex-panel" ]; then
         cp /opt/hex/panel/hex-panel /opt/hex/panel/hex-panel.bak
       fi
       mv /tmp/hex-panel-update /opt/hex/panel/hex-panel
 
       if [ "$WAS_PANEL_ACTIVE" == "true" ]; then
-        systemctl start hex-panel 2>/dev/null || true
+        svc_ctl start hex-panel 2>/dev/null || true
         sleep 1
-        if systemctl is-active --quiet hex-panel; then
+        if svc_is_active hex-panel; then
           echo -e "        ${C_GREEN}✓${C_RESET} Hex Panel service updated & running healthy."
         else
           echo -e "        ${C_AMBER}[!]${C_RESET} Warning: Panel service started but pending healthcheck."
@@ -443,13 +493,13 @@ perform_update() {
 
   # Service status badges for summary
   CORE_BADGE="${C_DIM}○ Stopped${C_RESET}"
-  if systemctl is-active --quiet hex-core 2>/dev/null; then
+  if svc_is_active hex-core; then
     CORE_BADGE="${C_GREEN}● Running${C_RESET}"
   fi
 
   PANEL_BADGE="${C_DIM}○ Stopped${C_RESET}"
   if [ -f "/opt/hex/panel/hex-panel" ]; then
-    if systemctl is-active --quiet hex-panel 2>/dev/null; then
+    if svc_is_active hex-panel; then
       PANEL_BADGE="${C_GREEN}● Running${C_RESET}"
     fi
   else
@@ -480,20 +530,20 @@ manage_service() {
 
   if [ -z "$target" ] || [ "$target" == "all" ]; then
     echo -e "  ${C_CYAN}➜${C_RESET} Executing ${C_BOLD}$action${C_RESET} on all Hex services..."
-    systemctl "$action" hex-core 2>/dev/null || true
+    svc_ctl "$action" hex-core 2>/dev/null || true
     if [ -f "/opt/hex/panel/hex-panel" ]; then
-      systemctl "$action" hex-panel 2>/dev/null || true
+      svc_ctl "$action" hex-panel 2>/dev/null || true
     fi
     echo -e "  ${C_GREEN}[✓]${C_RESET} Service action completed."
     return
   fi
 
   if [ "$target" == "core" ]; then
-    systemctl "$action" hex-core
+    svc_ctl "$action" hex-core
     echo -e "  ${C_GREEN}[✓]${C_RESET} Hex Core: $action executed."
   elif [ "$target" == "panel" ]; then
     if [ -f "/opt/hex/panel/hex-panel" ]; then
-      systemctl "$action" hex-panel
+      svc_ctl "$action" hex-panel
       echo -e "  ${C_GREEN}[✓]${C_RESET} Hex Panel: $action executed."
     else
       echo -e "  ${C_RED}[✗] Hex Panel is not installed on this host.${C_RESET}"
@@ -531,16 +581,16 @@ run_diagnostics() {
   fi
 
   # Core Service
-  if systemctl is-active --quiet hex-core; then
-    check_item "Hex Core Daemon" "ok" "Active (PID $(systemctl show -p MainPID --value hex-core))"
+  if svc_is_active hex-core; then
+    check_item "Hex Core Daemon" "ok" "Active (PID $(svc_pid hex-core))"
   else
     check_item "Hex Core Daemon" "error" "Inactive / Failed"
   fi
 
   # Panel Service
   if [ -f "/opt/hex/panel/hex-panel" ]; then
-    if systemctl is-active --quiet hex-panel; then
-      check_item "Hex Panel BFF" "ok" "Active (PID $(systemctl show -p MainPID --value hex-panel))"
+    if svc_is_active hex-panel; then
+      check_item "Hex Panel BFF" "ok" "Active (PID $(svc_pid hex-panel))"
     else
       check_item "Hex Panel BFF" "error" "Inactive / Failed"
     fi
@@ -549,7 +599,7 @@ run_diagnostics() {
   fi
 
   # Docker
-  if command -v docker &>/dev/null && systemctl is-active --quiet docker; then
+  if command -v docker &>/dev/null && svc_is_active docker; then
     D_VER=$(docker --version | awk '{print $3}' | tr -d ',')
     check_item "Docker Engine" "ok" "v$D_VER (Socket Connected)"
   else
@@ -586,9 +636,9 @@ case $COMMAND in
 
   l|logs)
     if [ "$TARGET" == "panel" ]; then
-      journalctl -u hex-panel -f
+      svc_logs hex-panel
     else
-      journalctl -u hex-core -f
+      svc_logs hex-core
     fi
     ;;
 
@@ -656,7 +706,7 @@ case $COMMAND in
     require_root "repair"
     echo -e "  ${C_CYAN}➜${C_RESET} Repairing Hex file permissions..."
     chown -R root:root /var/lib/hex /opt/hex 2>/dev/null || true
-    systemctl restart hex-core hex-panel 2>/dev/null || true
+    svc_ctl restart hex-core 2>/dev/null || true; svc_ctl restart hex-panel 2>/dev/null || true
     echo -e "  ${C_GREEN}[✓] Repair completed. Services restarted.${C_RESET}"
     ;;
 
@@ -681,26 +731,26 @@ case $COMMAND in
     read -p "  Enter choice [1-3] (or Ctrl+C to abort): " UNINSTALL_MODE </dev/tty
     case $UNINSTALL_MODE in
       1)
-        systemctl stop hex-panel 2>/dev/null || true
-        systemctl disable hex-panel 2>/dev/null || true
+        svc_ctl stop hex-panel 2>/dev/null || true
+        svc_ctl disable hex-panel 2>/dev/null || true
         rm -f /etc/systemd/system/hex-panel.service
         rm -rf /opt/hex/panel
-        systemctl daemon-reload
+        svc_ctl daemon-reload
         echo -e "  ${C_GREEN}[✓] Hex Panel successfully removed.${C_RESET}"
         ;;
       2)
-        systemctl stop hex-core 2>/dev/null || true
-        systemctl disable hex-core 2>/dev/null || true
+        svc_ctl stop hex-core 2>/dev/null || true
+        svc_ctl disable hex-core 2>/dev/null || true
         rm -f /etc/systemd/system/hex-core.service
         rm -rf /var/lib/hex/core
-        systemctl daemon-reload
+        svc_ctl daemon-reload
         echo -e "  ${C_GREEN}[✓] Hex Core successfully removed.${C_RESET}"
         ;;
       3)
-        systemctl stop hex-core hex-panel 2>/dev/null || true
-        systemctl disable hex-core hex-panel 2>/dev/null || true
+        svc_ctl stop hex-core 2>/dev/null || true; svc_ctl stop hex-panel 2>/dev/null || true
+        svc_ctl disable hex-core 2>/dev/null || true; svc_ctl disable hex-panel 2>/dev/null || true
         rm -f /etc/systemd/system/hex-core.service /etc/systemd/system/hex-panel.service
-        systemctl daemon-reload
+        svc_ctl daemon-reload
         rm -rf /opt/hex /var/lib/hex /var/log/hex /usr/local/bin/hex
         echo -e "  ${C_GREEN}[✓] Hex completely uninstalled from this host.${C_RESET}"
         ;;

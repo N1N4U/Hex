@@ -239,10 +239,18 @@ elif [[ "$OS" == "fedora" || "$OS" == "rocky" || "$OS" == "almalinux" || "$OS" =
     dnf config-manager --add-repo https://download.docker.com/linux/fedora/docker-ce.repo 2>/dev/null || true
     dnf install -y -q docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   fi
+elif [[ "$OS" == "alpine" ]]; then
+  apk update -q
+  apk add --no-cache -q bash ca-certificates curl wget tar jq openssl iproute2 nginx iptables docker docker-cli-compose
 fi
 
-systemctl enable docker 2>/dev/null || true
-systemctl start docker 2>/dev/null || true
+if command -v systemctl &>/dev/null; then
+  systemctl enable docker 2>/dev/null || true
+  systemctl start docker 2>/dev/null || true
+elif command -v rc-service &>/dev/null; then
+  rc-update add docker default 2>/dev/null || true
+  rc-service docker start 2>/dev/null || true
+fi
 echo -e "        ${C_GREEN}✓${C_RESET} Docker Engine & dependencies operational." >&3
 
 # 5. Deploy Hex Core Daemon
@@ -273,8 +281,9 @@ if [ "$INSTALL_MODE" -eq 1 ] || [ "$INSTALL_MODE" -eq 3 ] || [ "$INSTALL_MODE" -
     chmod 600 *.key
   fi
 
-  # Systemd service
-  cat << EOF > /etc/systemd/system/hex-core.service
+  if command -v systemctl &>/dev/null; then
+    # Systemd service
+    cat << EOF > /etc/systemd/system/hex-core.service
 [Unit]
 Description=Hex Core Daemon
 After=network.target docker.service
@@ -290,9 +299,32 @@ StandardError=append:/var/log/hex/core-error.log
 [Install]
 WantedBy=multi-user.target
 EOF
-  systemctl daemon-reload
-  systemctl enable hex-core 2>/dev/null || true
-  systemctl restart hex-core 2>/dev/null || true
+    systemctl daemon-reload
+    systemctl enable hex-core 2>/dev/null || true
+    systemctl restart hex-core 2>/dev/null || true
+  elif command -v rc-service &>/dev/null; then
+    # OpenRC service (Alpine Linux)
+    cat << EOF > /etc/init.d/hex-core
+#!/sbin/openrc-run
+name="hex-core"
+description="Hex Core Daemon"
+directory="/var/lib/hex/core"
+command="/var/lib/hex/core/hex-core"
+command_args="--port $CORE_PORT"
+command_background="yes"
+pidfile="/run/hex-core.pid"
+output_log="/var/log/hex/core.log"
+error_log="/var/log/hex/core-error.log"
+
+depend() {
+  need net
+  after docker
+}
+EOF
+    chmod +x /etc/init.d/hex-core
+    rc-update add hex-core default 2>/dev/null || true
+    rc-service hex-core restart 2>/dev/null || rc-service hex-core start 2>/dev/null || true
+  fi
   echo -e "        ${C_GREEN}✓${C_RESET} Hex Core daemon active on port $CORE_PORT." >&3
 fi
 
@@ -351,7 +383,8 @@ if [ "$INSTALL_MODE" -eq 2 ] || [ "$INSTALL_MODE" -eq 3 ] || [ "$INSTALL_MODE" -
 EOF
   chmod 600 /opt/hex/panel/settings.json
 
-  cat << EOF > /etc/systemd/system/hex-panel.service
+  if command -v systemctl &>/dev/null; then
+    cat << EOF > /etc/systemd/system/hex-panel.service
 [Unit]
 Description=Hex Panel (Node BFF + UI)
 After=network.target hex-core.service
@@ -368,9 +401,34 @@ Environment="HEX_CORE_SOCKET=/var/run/hex/core.sock"
 [Install]
 WantedBy=multi-user.target
 EOF
-  systemctl daemon-reload
-  systemctl enable hex-panel 2>/dev/null || true
-  systemctl restart hex-panel 2>/dev/null || true
+    systemctl daemon-reload
+    systemctl enable hex-panel 2>/dev/null || true
+    systemctl restart hex-panel 2>/dev/null || true
+  elif command -v rc-service &>/dev/null; then
+    mkdir -p /var/log/hex
+    cat << EOF > /etc/init.d/hex-panel
+#!/sbin/openrc-run
+name="hex-panel"
+description="Hex Panel (Node BFF + UI)"
+directory="/opt/hex/panel"
+command="/opt/hex/panel/hex-panel"
+command_background="yes"
+pidfile="/run/hex-panel.pid"
+output_log="/var/log/hex/panel.log"
+error_log="/var/log/hex/panel-error.log"
+export HEX_NODE_PORT="$PANEL_PORT"
+export HEX_CORE_URL="http://127.0.0.1:$CORE_PORT"
+export HEX_CORE_SOCKET="/var/run/hex/core.sock"
+
+depend() {
+  need net
+  after hex-core
+}
+EOF
+    chmod +x /etc/init.d/hex-panel
+    rc-update add hex-panel default 2>/dev/null || true
+    rc-service hex-panel restart 2>/dev/null || rc-service hex-panel start 2>/dev/null || true
+  fi
   echo -e "        ${C_GREEN}✓${C_RESET} Hex Panel service active on port $PANEL_PORT." >&3
 fi
 

@@ -330,9 +330,15 @@ EOF
   svc_ctl restart hex-panel 2>/dev/null || true
 
   # Fetch IP & Port for login convenience
-  PANEL_PORT="3000"
-  if command -v jq &>/dev/null; then
-    P_PORT=$(jq -r '.port // 3000' "$SETTINGS_FILE" 2>/dev/null || echo "3000")
+  PANEL_PORT="9000"
+  if [ -f "/etc/systemd/system/hex-panel.service" ]; then
+    SVC_PORT=$(grep -oP 'HEX_NODE_PORT=\K[0-9]+' /etc/systemd/system/hex-panel.service 2>/dev/null | head -n1 || true)
+    if [ -n "$SVC_PORT" ]; then PANEL_PORT="$SVC_PORT"; fi
+  elif [ -f "/etc/init.d/hex-panel" ]; then
+    SVC_PORT=$(grep -oE 'HEX_NODE_PORT="[0-9]+"' /etc/init.d/hex-panel 2>/dev/null | grep -oE '[0-9]+' | head -n1 || true)
+    if [ -n "$SVC_PORT" ]; then PANEL_PORT="$SVC_PORT"; fi
+  elif command -v jq &>/dev/null; then
+    P_PORT=$(jq -r '.port // 9000' "$SETTINGS_FILE" 2>/dev/null || echo "9000")
     if [ -n "$P_PORT" ] && [ "$P_PORT" != "null" ]; then PANEL_PORT="$P_PORT"; fi
   fi
   SERVER_IP=$(curl -s4 --max-time 2 https://api.ipify.org 2>/dev/null || ip route get 1.1.1.1 2>/dev/null | awk '{print $7}' | head -n 1 || hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")

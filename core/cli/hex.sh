@@ -343,9 +343,9 @@ EOF
   fi
   SERVER_IP=$(curl -s4 --max-time 2 https://api.ipify.org 2>/dev/null || ip route get 1.1.1.1 2>/dev/null | awk '{print $7}' | head -n 1 || hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")
 
-  echo -e "  ${C_BOLD}${C_AMBER}👑 HEX MASTER ACCESS CONTROL (EMERGENCY RECOVERY)${C_RESET}"
+  echo -e "  ${C_BOLD}${C_AMBER}👑 HEX MASTER ACCESS CONTROL${C_RESET}"
   echo -e "  ${C_GRAPHITE}┌── Master Access Key Issued ─────────────────────────────────┐${C_RESET}"
-  echo -e "  ${C_GRAPHITE}│${C_RESET}  ${C_BOLD}${C_SILVER}Access Level:${C_RESET}  ${C_AMBER}Owner / SuperAdmin${C_RESET} ${C_DIM}(Full RBAC Bypass)${C_RESET}"
+  echo -e "  ${C_GRAPHITE}│${C_RESET}  ${C_BOLD}${C_SILVER}Access Level:${C_RESET}  ${C_AMBER}Master${C_RESET}"
   echo -e "  ${C_GRAPHITE}│${C_RESET}  ${C_BOLD}${C_SILVER}Username:${C_RESET}      ${C_CYAN}${MASTER_USER}${C_RESET}"
   echo -e "  ${C_GRAPHITE}│${C_RESET}  ${C_BOLD}${C_SILVER}Temp Key:${C_RESET}      ${C_GREEN}${C_BOLD}${TEMP_PASS}${C_RESET}"
   echo -e "  ${C_GRAPHITE}│${C_RESET}  ${C_BOLD}${C_SILVER}Valid Until:${C_RESET}   ${C_DIM}${EXPIRY_TIME}${C_RESET}"

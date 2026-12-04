@@ -303,6 +303,18 @@ EOF
     chmod 600 "$SETTINGS_FILE"
   fi
 
+  if [ "$TARGET" == "-username" ] && [ -n "$SUBTARGET" ]; then
+    if command -v jq &>/dev/null; then
+      TMP_JSON=$(mktemp)
+      jq --arg u "$SUBTARGET" '.master_auth.username = $u' "$SETTINGS_FILE" > "$TMP_JSON" && mv "$TMP_JSON" "$SETTINGS_FILE"
+      chmod 600 "$SETTINGS_FILE"
+      svc_ctl restart hex-panel 2>/dev/null || true
+      echo -e "  ${C_GREEN}✓${C_RESET} Master username updated to ${C_CYAN}${SUBTARGET}${C_RESET}."
+      echo ""
+      return 0
+    fi
+  fi
+
   # Read existing Master username from settings.json
   MASTER_USER="admin"
   if command -v jq &>/dev/null; then

@@ -281,12 +281,26 @@ manage_master() {
   print_banner
 
   SETTINGS_FILE="/opt/hex/panel/settings.json"
-  if [ ! -f "$SETTINGS_FILE" ]; then
+  if [ ! -f "/opt/hex/panel/hex-panel" ] && [ ! -f "$SETTINGS_FILE" ]; then
     echo -e "  ${C_RED}[✗] Hex Panel is not installed on this machine.${C_RESET}"
     echo -e "      The Master Account is strictly for managing the Hex Web Panel."
     echo -e "      Run this command on your Hex Panel host server."
     echo ""
     exit 1
+  fi
+
+  if [ ! -f "$SETTINGS_FILE" ]; then
+    mkdir -p /opt/hex/panel
+    cat << 'EOF' > "$SETTINGS_FILE"
+{
+  "master_auth": {
+    "username": "admin",
+    "password_hash": "",
+    "temp_password": true
+  }
+}
+EOF
+    chmod 600 "$SETTINGS_FILE"
   fi
 
   # Read existing Master username from settings.json
@@ -336,6 +350,27 @@ manage_master() {
   echo -e "  ${C_GRAPHITE}│${C_RESET}  ${C_DIM}Run 'hex master' anytime on this VPS to issue a new key.${C_RESET}"
   echo -e "  ${C_GRAPHITE}└─────────────────────────────────────────────────────────────┘${C_RESET}"
   echo ""
+
+  # Check latest.json manifest to skip redundant updates
+  FORCE_UPDATE="false"
+  if [ "$TARGET" == "--force" ] || [ "$SUBTARGET" == "--force" ]; then
+    FORCE_UPDATE="true"
+  fi
+  INSTALLED_VER=""
+  if [ -f "/var/lib/hex/version" ]; then
+    INSTALLED_VER=$(cat /var/lib/hex/version 2>/dev/null || true)
+  fi
+  LATEST_MANIFEST=$(curl -sSL -f "https://github.com/N1N4U/Hex/releases/latest/download/latest.json" 2>/dev/null || true)
+  REMOTE_VER=""
+  if [ -n "$LATEST_MANIFEST" ] && command -v jq &>/dev/null; then
+    REMOTE_VER=$(echo "$LATEST_MANIFEST" | jq -r '.version // empty' 2>/dev/null || true)
+  fi
+  if [ "$FORCE_UPDATE" != "true" ] && [ -n "$REMOTE_VER" ] && [ "$INSTALLED_VER" = "$REMOTE_VER" ]; then
+    echo -e "  ${C_GREEN}✓${C_RESET} Hex is already up to date (${C_CYAN}${REMOTE_VER}${C_RESET})."
+    echo -e "    ${C_DIM}Run 'hex u --force' to force a reinstall.${C_RESET}"
+    echo ""
+    return 0
+  fi
 }
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -380,6 +415,27 @@ perform_update() {
   echo -e "  ${C_GRAPHITE}└─────────────────────────────────────────────────────────────┘${C_RESET}"
   echo ""
 
+  # Check latest.json manifest to skip redundant updates
+  FORCE_UPDATE="false"
+  if [ "$TARGET" == "--force" ] || [ "$SUBTARGET" == "--force" ]; then
+    FORCE_UPDATE="true"
+  fi
+  INSTALLED_VER=""
+  if [ -f "/var/lib/hex/version" ]; then
+    INSTALLED_VER=$(cat /var/lib/hex/version 2>/dev/null || true)
+  fi
+  LATEST_MANIFEST=$(curl -sSL -f "https://github.com/N1N4U/Hex/releases/latest/download/latest.json" 2>/dev/null || true)
+  REMOTE_VER=""
+  if [ -n "$LATEST_MANIFEST" ] && command -v jq &>/dev/null; then
+    REMOTE_VER=$(echo "$LATEST_MANIFEST" | jq -r '.version // empty' 2>/dev/null || true)
+  fi
+  if [ "$FORCE_UPDATE" != "true" ] && [ -n "$REMOTE_VER" ] && [ "$INSTALLED_VER" = "$REMOTE_VER" ]; then
+    echo -e "  ${C_GREEN}✓${C_RESET} Hex is already up to date (${C_CYAN}${REMOTE_VER}${C_RESET})."
+    echo -e "    ${C_DIM}Run 'hex u --force' to force a reinstall.${C_RESET}"
+    echo ""
+    return 0
+  fi
+
   # Check service state before update
   WAS_CORE_ACTIVE="false"
   if svc_is_active hex-core; then
@@ -406,6 +462,9 @@ perform_update() {
       fi
       mkdir -p /var/lib/hex/core
       mv /tmp/hex-core-update /var/lib/hex/core/hex-core
+      if [ -n "$REMOTE_VER" ]; then
+        echo "$REMOTE_VER" > /var/lib/hex/version
+      fi
 
       if [ "$WAS_CORE_ACTIVE" == "true" ]; then
         svc_ctl start hex-core 2>/dev/null || true
@@ -517,6 +576,27 @@ perform_update() {
   echo -e "  ${C_GRAPHITE}│${C_RESET}  ${C_DIM}Run '${C_CYAN}hex status${C_RESET}${C_DIM}' or '${C_CYAN}hex s${C_RESET}${C_DIM}' anytime to inspect node health.${C_RESET}"
   echo -e "  ${C_GRAPHITE}└─────────────────────────────────────────────────────────────┘${C_RESET}"
   echo ""
+
+  # Check latest.json manifest to skip redundant updates
+  FORCE_UPDATE="false"
+  if [ "$TARGET" == "--force" ] || [ "$SUBTARGET" == "--force" ]; then
+    FORCE_UPDATE="true"
+  fi
+  INSTALLED_VER=""
+  if [ -f "/var/lib/hex/version" ]; then
+    INSTALLED_VER=$(cat /var/lib/hex/version 2>/dev/null || true)
+  fi
+  LATEST_MANIFEST=$(curl -sSL -f "https://github.com/N1N4U/Hex/releases/latest/download/latest.json" 2>/dev/null || true)
+  REMOTE_VER=""
+  if [ -n "$LATEST_MANIFEST" ] && command -v jq &>/dev/null; then
+    REMOTE_VER=$(echo "$LATEST_MANIFEST" | jq -r '.version // empty' 2>/dev/null || true)
+  fi
+  if [ "$FORCE_UPDATE" != "true" ] && [ -n "$REMOTE_VER" ] && [ "$INSTALLED_VER" = "$REMOTE_VER" ]; then
+    echo -e "  ${C_GREEN}✓${C_RESET} Hex is already up to date (${C_CYAN}${REMOTE_VER}${C_RESET})."
+    echo -e "    ${C_DIM}Run 'hex u --force' to force a reinstall.${C_RESET}"
+    echo ""
+    return 0
+  fi
 }
 
 # ──────────────────────────────────────────────────────────────────────────────

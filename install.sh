@@ -333,6 +333,11 @@ if [ "$INSTALL_MODE" -eq 2 ] || [ "$INSTALL_MODE" -eq 3 ] || [ "$INSTALL_MODE" -
   echo -e "  ${C_CYAN}[3/5]${C_RESET} ${C_BOLD}${C_SILVER}Deploying Hex Panel (SvelteKit + Go BFF)...${C_RESET}" >&3
   mkdir -p /opt/hex/panel/data
 
+  # Create dedicated unprivileged user/group for non-root Docker containers
+  if ! id -u hex-container >/dev/null 2>&1; then
+    useradd --system --no-create-home --shell /usr/sbin/nologin hex-container
+  fi
+
   PANEL_DOWNLOAD_URL="https://github.com/N1N4U/Hex/releases/latest/download/hex-panel-linux-$HEX_ARCH"
   if ! download_asset "$PANEL_DOWNLOAD_URL" "/opt/hex/panel/hex-panel" "Hex Panel Interface"; then
     echo -e "  ${C_RED}[✗] Failed to download Hex Panel binary.${C_RESET}" >&3

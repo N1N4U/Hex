@@ -74,3 +74,6 @@ data/
 *.db-shm
 z*.txt
 ssh.bat
+
+/core/hex-core
+/core/test_core

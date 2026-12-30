@@ -260,6 +260,15 @@ if [ "$INSTALL_MODE" -eq 1 ] || [ "$INSTALL_MODE" -eq 3 ] || [ "$INSTALL_MODE" -
   mkdir -p /etc/hex/core/certs
   mkdir -p /var/log/hex
 
+  # Create dedicated unprivileged user/group for non-root Docker containers
+  if ! id -u hex-container >/dev/null 2>&1; then
+    if command -v useradd >/dev/null 2>&1; then
+      useradd --system --no-create-home --shell /usr/sbin/nologin hex-container
+    else
+      adduser -S -D -H -s /sbin/nologin hex-container
+    fi
+  fi
+
   CORE_DOWNLOAD_URL="https://github.com/N1N4U/Hex/releases/latest/download/hex-core-linux-$HEX_ARCH"
   if ! download_asset "$CORE_DOWNLOAD_URL" "/var/lib/hex/core/hex-core" "Hex Core Daemon"; then
     echo -e "  ${C_RED}[✗] Failed to download Hex Core binary from $CORE_DOWNLOAD_URL${C_RESET}" >&3
@@ -274,7 +283,14 @@ if [ "$INSTALL_MODE" -eq 1 ] || [ "$INSTALL_MODE" -eq 3 ] || [ "$INSTALL_MODE" -
     openssl req -x509 -new -nodes -key ca.key -sha256 -days 3650 -out ca.crt -subj "/CN=Hex-Root-CA" 2>/dev/null
     openssl genrsa -out server.key 2048 2>/dev/null
     openssl req -new -key server.key -out server.csr -subj "/CN=hex-core" 2>/dev/null
-    openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -days 3650 -sha256 2>/dev/null
+    CORE_TLS_NAME="${HEX_CORE_TLS_NAME:-}"
+    CORE_TLS_SAN="DNS:hex-core,DNS:localhost,IP:127.0.0.1"
+    if [[ "$CORE_TLS_NAME" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || [[ "$CORE_TLS_NAME" == *:* && "$CORE_TLS_NAME" =~ ^[0-9a-fA-F:]+$ ]]; then
+      CORE_TLS_SAN="$CORE_TLS_SAN,IP:$CORE_TLS_NAME"
+    elif [[ "$CORE_TLS_NAME" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; then
+      CORE_TLS_SAN="$CORE_TLS_SAN,DNS:$CORE_TLS_NAME"
+    fi
+    openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -days 3650 -sha256 -extfile <(printf "subjectAltName=%s\nextendedKeyUsage=serverAuth\n" "$CORE_TLS_SAN") 2>/dev/null
     openssl genrsa -out client.key 2048 2>/dev/null
     openssl req -new -key client.key -out client.csr -subj "/CN=hex-panel" 2>/dev/null
     openssl x509 -req -in client.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out client.crt -days 3650 -sha256 2>/dev/null
@@ -333,10 +349,6 @@ if [ "$INSTALL_MODE" -eq 2 ] || [ "$INSTALL_MODE" -eq 3 ] || [ "$INSTALL_MODE" -
   echo -e "  ${C_CYAN}[3/5]${C_RESET} ${C_BOLD}${C_SILVER}Deploying Hex Panel (SvelteKit + Go BFF)...${C_RESET}" >&3
   mkdir -p /opt/hex/panel/data
 
-  # Create dedicated unprivileged user/group for non-root Docker containers
-  if ! id -u hex-container >/dev/null 2>&1; then
-    useradd --system --no-create-home --shell /usr/sbin/nologin hex-container
-  fi
 
   PANEL_DOWNLOAD_URL="https://github.com/N1N4U/Hex/releases/latest/download/hex-panel-linux-$HEX_ARCH"
   if ! download_asset "$PANEL_DOWNLOAD_URL" "/opt/hex/panel/hex-panel" "Hex Panel Interface"; then
@@ -358,7 +370,8 @@ if [ "$INSTALL_MODE" -eq 2 ] || [ "$INSTALL_MODE" -eq 3 ] || [ "$INSTALL_MODE" -
     },
     "master_auth": {
         "username": "$MASTER_USER",
-        "password": "$MASTER_TEMP_PASS"
+        "password": "$MASTER_TEMP_PASS",
+        "expires_at": $(( $(date +%s) + 3600 ))
     },
     "auth": {
         "discord": { "toggle": false, "client_id": "", "client_secret": "", "redirect_link": "" },
@@ -402,6 +415,7 @@ WorkingDirectory=/opt/hex/panel
 Environment="HEX_NODE_PORT=$PANEL_PORT"
 Environment="HEX_CORE_URL=http://127.0.0.1:$CORE_PORT"
 Environment="HEX_CORE_SOCKET=/var/run/hex/core.sock"
+Environment="HEX_DEV=false"
 
 [Install]
 WantedBy=multi-user.target
@@ -424,6 +438,7 @@ error_log="/var/log/hex/panel-error.log"
 export HEX_NODE_PORT="$PANEL_PORT"
 export HEX_CORE_URL="http://127.0.0.1:$CORE_PORT"
 export HEX_CORE_SOCKET="/var/run/hex/core.sock"
+export HEX_DEV=false
 
 depend() {
   need net

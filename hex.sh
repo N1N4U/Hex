@@ -1,4 +1,8 @@
 #!/bin/bash
+
+fetch_release_manifest() {
+  curl -fsSL --max-time 10 "https://github.com/N1N4U/Hex/releases/latest/download/latest.json" 2>/dev/null || true
+}
 set -e
 
 # ==============================================================================
@@ -326,12 +330,13 @@ EOF
 
   # Generate high-entropy 12-char secure temporary password (no quotes or backslashes)
   TEMP_PASS=$(LC_ALL=C tr -dc 'A-Za-z0-9!@#$%^&*()_+=' < /dev/urandom | head -c 12)
+  MASTER_EXPIRES=$(( $(date +%s) + 3600 ))
   EXPIRY_TIME=$(date -d "+1 hour" "+%H:%M:%S UTC (%Y-%m-%d)" 2>/dev/null || date -v+1H "+%H:%M:%S UTC (%Y-%m-%d)" 2>/dev/null || echo "In 60 Minutes")
 
   # Update settings.json securely
   if command -v jq &>/dev/null; then
     TMP_JSON=$(mktemp)
-    jq --arg u "$MASTER_USER" --arg p "$TEMP_PASS" '.master_auth.username = $u | .master_auth.password = $p' "$SETTINGS_FILE" > "$TMP_JSON" && mv "$TMP_JSON" "$SETTINGS_FILE"
+    jq --arg u "$MASTER_USER" --arg p "$TEMP_PASS" --argjson expires "$MASTER_EXPIRES" '.master_auth.username = $u | .master_auth.password = $p | .master_auth.expires_at = $expires' "$SETTINGS_FILE" > "$TMP_JSON" && mv "$TMP_JSON" "$SETTINGS_FILE"
     chmod 600 "$SETTINGS_FILE"
   else
     # Fallback sed replacement
@@ -378,7 +383,7 @@ EOF
   if [ -f "/var/lib/hex/version" ]; then
     INSTALLED_VER=$(cat /var/lib/hex/version 2>/dev/null || true)
   fi
-  LATEST_MANIFEST=$(curl -sSL -f "https://github.com/N1N4U/Hex/releases/latest/download/latest.json" 2>/dev/null || true)
+  LATEST_MANIFEST=$(fetch_release_manifest)
   REMOTE_VER=""
   if [ -n "$LATEST_MANIFEST" ] && command -v jq &>/dev/null; then
     REMOTE_VER=$(echo "$LATEST_MANIFEST" | jq -r '.version // empty' 2>/dev/null || true)
@@ -442,7 +447,7 @@ perform_update() {
   if [ -f "/var/lib/hex/version" ]; then
     INSTALLED_VER=$(cat /var/lib/hex/version 2>/dev/null || true)
   fi
-  LATEST_MANIFEST=$(curl -sSL -f "https://github.com/N1N4U/Hex/releases/latest/download/latest.json" 2>/dev/null || true)
+  LATEST_MANIFEST=$(fetch_release_manifest)
   REMOTE_VER=""
   if [ -n "$LATEST_MANIFEST" ] && command -v jq &>/dev/null; then
     REMOTE_VER=$(echo "$LATEST_MANIFEST" | jq -r '.version // empty' 2>/dev/null || true)
@@ -604,7 +609,7 @@ perform_update() {
   if [ -f "/var/lib/hex/version" ]; then
     INSTALLED_VER=$(cat /var/lib/hex/version 2>/dev/null || true)
   fi
-  LATEST_MANIFEST=$(curl -sSL -f "https://github.com/N1N4U/Hex/releases/latest/download/latest.json" 2>/dev/null || true)
+  LATEST_MANIFEST=$(fetch_release_manifest)
   REMOTE_VER=""
   if [ -n "$LATEST_MANIFEST" ] && command -v jq &>/dev/null; then
     REMOTE_VER=$(echo "$LATEST_MANIFEST" | jq -r '.version // empty' 2>/dev/null || true)
